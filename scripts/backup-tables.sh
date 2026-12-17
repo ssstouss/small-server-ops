@@ -22,6 +22,7 @@ min_free_mb=${MIN_FREE_MB:-1024}
 [[ $label =~ ^[a-z0-9_-]+$ ]] || { echo "label must be [a-z0-9_-]" >&2; exit 1; }
 
 # Read DATABASE_URL in a subshell: the rest of .env never enters this shell, and nothing is echoed.
+# shellcheck source=/dev/null
 db_url=$(set -a; . "$app_dir/.env"; printf '%s' "${DATABASE_URL:-}")
 [[ -n $db_url ]] || { echo "DATABASE_URL not set in $app_dir/.env" >&2; exit 1; }
 db_url=${db_url/postgresql+psycopg2:/postgresql:}
