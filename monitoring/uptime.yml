@@ -48,7 +48,7 @@ jobs:
             report="$report| $name | $mark | ${secs}s |\n"
             echo "$name $url -> $code in ${secs}s (ok=$ok)"
           done
-          printf "$report" > report.md
+          printf '%b' "$report" > report.md
           echo "failed=$failed" >> "$GITHUB_OUTPUT"
 
       - name: Open or update alert issue

@@ -67,7 +67,7 @@ jobs:
       # A green deploy means the public site answers, not just that systemd started a process.
       - name: Verify
         run: |
-          for i in 1 2 3 4 5 6; do
+          for _ in 1 2 3 4 5 6; do
             if curl -fsS --max-time 10 "$HEALTH_URL" | grep -q '"status":"ok"'; then echo healthy; exit 0; fi
             sleep 5
           done
