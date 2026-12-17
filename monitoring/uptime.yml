@@ -3,6 +3,9 @@ name: Uptime
 # Probes every app on the shared server from outside (through DNS, TLS and the CDN). A failure opens (or updates) one
 # "Uptime alert" issue, which GitHub emails to the repo owner; the next green
 # run closes it. Uses only the built-in GITHUB_TOKEN.
+#
+# Limits: GitHub may start scheduled runs several minutes late, and disables
+# schedules in repos with no commits for 60 days. It sees only what a visitor sees.
 
 on:
   schedule:
