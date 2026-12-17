@@ -1,0 +1,19 @@
+# /etc/systemd/system/app.service: the web process.
+# Bound to loopback; only nginx is reachable from outside.
+[Unit]
+Description=app web
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+User=deploy
+WorkingDirectory=/home/deploy/app
+EnvironmentFile=/home/deploy/app/.env
+ExecStart=/home/deploy/app/venv/bin/gunicorn app:app --bind 127.0.0.1:8000 --workers 2 --timeout 30
+Restart=always
+RestartSec=3
+# A leak in one app must not take the others down with it.
+MemoryMax=600M
+
+[Install]
+WantedBy=multi-user.target

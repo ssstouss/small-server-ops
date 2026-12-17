@@ -1,0 +1,84 @@
+name: Uptime
+
+# Probes every app on the shared server from outside (through DNS, TLS and the CDN). A failure opens (or updates) one
+# "Uptime alert" issue, which GitHub emails to the repo owner; the next green
+# run closes it. Uses only the built-in GITHUB_TOKEN.
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check endpoints
+        id: check
+        run: |
+          set -u
+          # "name|url|text the body must contain" (leave the last part empty for status-only checks)
+          targets=(
+            "API health|https://example.com/healthz|\"status\":\"ok\""
+            "Shop health|https://shop.example.com/healthz|\"status\":\"ok\""
+            "Shop catalog|https://shop.example.com/catalog|"
+            "Portfolio|https://www.example.com/|"
+          )
+          failed=""
+          report="| Check | Status | Time |\n|---|---|---|\n"
+          for t in "${targets[@]}"; do
+            IFS='|' read -r name url expect <<< "$t"
+            body=$(mktemp)
+            out=$(curl -sS -o "$body" -w '%{http_code} %{time_total}' --max-time 20 \
+                  -A 'uptime-probe/1.0' "$url" 2>&1) || out="000 0"
+            code=${out%% *}; secs=${out##* }
+            ok=1
+            [ "$code" = "200" ] || ok=0
+            if [ -n "$expect" ] && ! tr -d ' \n' < "$body" | grep -q "$expect"; then ok=0; fi
+            if [ $ok = 1 ]; then mark="ok $code"; else mark="FAIL $code"; failed="$failed $name;"; fi
+            report="$report| $name | $mark | ${secs}s |\n"
+            echo "$name $url -> $code in ${secs}s (ok=$ok)"
+          done
+          printf "$report" > report.md
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update alert issue
+        if: steps.check.outputs.failed != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh label create uptime --color B60205 --description "Automated uptime alert" 2>/dev/null || true
+          open=$(gh issue list --label uptime --state open --json number --jq '.[0].number')
+          note="Failed:${{ steps.check.outputs.failed }}
+
+          $(cat report.md)
+
+          Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$note"
+          else
+            gh issue create --label uptime --title "Uptime alert: site check failing" --body "$note"
+          fi
+          exit 1
+
+      - name: Close alert issue on recovery
+        if: steps.check.outputs.failed == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for n in $(gh issue list --label uptime --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Recovered: all checks green.
+
+          $(cat report.md)"
+          done

@@ -1,0 +1,75 @@
+name: Deploy
+
+# Push to main -> rsync to the server -> install -> restart -> verify.
+# Copy into an app repo as .github/workflows/deploy.yml. Secrets needed:
+# DEPLOY_SSH_KEY, DEPLOY_HOST, DEPLOY_PORT, DEPLOY_USER. Set APP and HEALTH_URL below.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.repository }}
+  cancel-in-progress: false   # never kill a deploy half way through a restart
+
+env:
+  APP: app
+  HEALTH_URL: https://example.com/healthz
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      # Tests run before anything touches the server.
+      - run: python -m pytest -q
+
+      - name: Configure SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${{ secrets.DEPLOY_PORT }}" "${{ secrets.DEPLOY_HOST }}" >> ~/.ssh/known_hosts
+
+      # --delete makes the server match the repo exactly. That is the point, and
+      # also the hazard: anything that lives only on the server (uploads, generated
+      # images, .env) must be excluded here or kept outside the app directory.
+      - name: Sync files
+        run: |
+          rsync -az --delete \
+            --exclude '.git/' --exclude '.github/' \
+            --exclude 'venv/' --exclude 'node_modules/' --exclude '__pycache__/' \
+            --exclude '.env' --exclude '.env.*' \
+            --exclude 'uploads/' --exclude 'logs/' --exclude '*.log' \
+            --exclude '*.pem' --exclude '*.key' --exclude '*secret*' \
+            --exclude '*.dump' --exclude '*.sql' \
+            -e "ssh -i ~/.ssh/deploy_key -p ${{ secrets.DEPLOY_PORT }}" \
+            ./ "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:/home/${{ secrets.DEPLOY_USER }}/${{ env.APP }}/"
+
+      - name: Install and restart
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.DEPLOY_PORT }}" "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" "
+            set -e
+            cd ~/${{ env.APP }}
+            python3 -m venv venv
+            venv/bin/pip install -q -r requirements.txt
+            sudo /usr/bin/systemctl restart ${{ env.APP }}.service
+            sleep 3
+            systemctl is-active ${{ env.APP }}.service
+          "
+
+      # A green deploy means the public site answers, not just that systemd started a process.
+      - name: Verify
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 10 "$HEALTH_URL" | grep -q '"status":"ok"'; then echo healthy; exit 0; fi
+            sleep 5
+          done
+          echo "health check failed after deploy" >&2
+          exit 1
